@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Billing System</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background: #f8f9fa; }
+    .bill-box { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    .category-btn { cursor: pointer; }
+    .food-card {
+        cursor: pointer;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        padding: 10px;
+        text-align: center;
+        margin-bottom: 10px;
+        transition: 0.2s;
+        background: #fff;
+    }
+    .food-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+    .food-card img {
+        width: 100%;
+        height: 150px;
+        object-fit: cover;
+        border-radius: 6px;
+        margin-bottom: 5px;
+    }
+    .food-name { font-weight: 500; margin-bottom: 3px; }
+    .food-price { color: #0d6efd; font-weight: bold; }
+    h4, h5 { display:flex; align-items:center; justify-content:space-between; }
+  </style>
+</head>
+<body>
+<div class="container my-4">
+  <a href="{% url 'logout' %}" class="btn btn-sm btn-danger mb-3">Logout</a>
+  <h2 class="text-center mb-4">🍽️ Food Billing System</h2>
+
+  <div class="row">
+    <!-- LEFT: categories & items -->
+    <div class="col-md-6">
+      <div class="bill-box">
+        <h4>
+          Available Food Items
+          <a href="{% url 'add_food_item' %}" class="btn btn-sm btn-success">Add</a>
+        </h4>
+
+        <!-- Categories -->
+        <div id="categories-container">
+          {% for category in categories %}
+            <div class="category-block mb-2">
+              <h5 class="mt-2">
+                <button class="btn btn-info category-btn" data-url="{% url 'items_ajax' category.id %}">
+                  {{ category.name }}
+                </button>
+                <span>
+                  <button class="btn btn-sm btn-warning ms-2 update-category-btn"
+                          data-url="{% url 'update_category_ajax' category.id %}"
+                          data-id="{{ category.id }}">Update</button>
+                  <button class="btn btn-sm btn-danger ms-2 delete-category-btn"
+                          data-url="{% url 'delete_category_ajax' category.id %}"
+                          data-id="{{ category.id }}">Delete</button>
+                </span>
+              </h5>
+            </div>
+          {% empty %}
+            <p>No categories yet.</p>
+          {% endfor %}
+        </div>
+
+        <hr>
+
+        <!-- Items -->
+        <div id="items-container">
+          {% if categories %}
+            <p>Select a category to view items.</p>
+          {% else %}
+            <p>No items available.</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: customer details + bill -->
+    <div class="col-md-6">
+      <!-- Customer Details -->
+      <div class="card p-3 mb-3 shadow-sm">
+        <h5 class="mb-3">Customer Details</h5>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label for="customer-name" class="form-label">Customer Name</label>
+            <input type="text" class="form-control" id="customer-name" placeholder="Enter customer name">
+          </div>
+          <div class="col-md-6">
+            <label for="customer-mobile" class="form-label">Mobile Number</label>
+            <input type="text" class="form-control" id="customer-mobile" placeholder="Enter mobile number">
+          </div>
+          <div class="col-md-6">
+            <label for="bill-number" class="form-label">Bill No.</label>
+            <input type="text" class="form-control" id="bill-number" readonly>
+          </div>
+          <div class="col-md-6">
+            <label for="bill-date" class="form-label">Date</label>
+            <input type="text" class="form-control" id="bill-date" readonly>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bill -->
+      <div class="bill-box">
+        <h4>Your Bill</h4>
+        <table class="table table-bordered text-center">
+          <thead>
+            <tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr>
+          </thead>
+          <tbody id="bill-table-body">
+            {% for key, item in billList.items %}
+              <tr>
+                <td>{{ item.name }}</td>
+                <td>
+                  <button class="btn btn-sm btn-success add-item-btn"
+                          data-url="{% url 'add_to_bill' item.id %}" data-id="{{ item.id }}">+</button>
+                  {{ item.qty }}
+                  <button class="btn btn-sm btn-danger decrease-item-btn"
+                          data-url="{% url 'decrease_from_bill' item.id %}" data-id="{{ item.id }}">-</button>
+                </td>
+                <td>₹{{ item.price }}</td>
+                <td>₹{{ item.total }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="4">No items yet</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <h5 id="grand-total" class="text-end">Grand Total: ₹{{ grand_total }}</h5>
+
+        <button id="reset-btn" class="btn btn-sm btn-success"
+                data-url="{% url 'reset_bill' %}">New Bill</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const csrftoken = getCookie('csrftoken');
+
+function getCookie(name) {
+    let cookieValue = null;
+    if (document.cookie && document.cookie !== '') {
+        const cookies = document.cookie.split(';');
+        for (let c of cookies) {
+            const cookie = c.trim();
+            if (cookie.startsWith(name + '=')) {
+                cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                break;
+            }
+        }
+    }
+    return cookieValue;
+}
+
+function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, s => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[s]));
+}
+
+function renderBill(data) {
+    const billBody = document.getElementById("bill-table-body");
+    const grandTotalEl = document.getElementById("grand-total");
+    billBody.innerHTML = "";
+    const bill = data.bill || {};
+    const keys = Object.keys(bill);
+    if (keys.length === 0) {
+        billBody.innerHTML = `<tr><td colspan="4">No items yet</td></tr>`;
+        grandTotalEl.innerText = "Grand Total: ₹0";
+        return;
+    }
+    keys.forEach(key => {
+        const it = bill[key];
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td>${escapeHtml(it.name)}</td>
+            <td>
+                <button class="btn btn-sm btn-success add-item-btn" data-url="/add/${it.id}/" data-id="${it.id}">+</button>
+                ${it.qty}
+                <button class="btn btn-sm btn-danger decrease-item-btn" data-url="/decrease/${it.id}/" data-id="${it.id}">-</button>
+            </td>
+            <td>₹${it.price}</td>
+            <td>₹${it.total}</td>
+        `;
+        billBody.appendChild(tr);
+    });
+    grandTotalEl.innerText = "Grand Total: ₹" + (data.grand_total || 0);
+}
+
+function renderItems(items, category) {
+    const container = document.getElementById("items-container");
+    let html = `<h5>Items in ${escapeHtml(category.name)}</h5><div class="row">`;
+    items.forEach(item => {
+        const imgUrl = item.image || "/static/default_food.jpg";
+        html += `
+        <div class="col-md-6">
+          <div class="food-card" data-url="/add/${item.id}/" data-id="${item.id}">
+            <img src="${imgUrl}" alt="${escapeHtml(item.name)}">
+            <div class="food-name">${escapeHtml(item.name)}</div>
+            <div class="food-price">₹${item.price}</div>
+            <div class="mt-2 d-flex justify-content-between">
+              <button class="btn btn-sm btn-warning update-food-btn" data-url="/food/update/${item.id}/" data-id="${item.id}">Update</button>
+              <button class="btn btn-sm btn-danger delete-food-btn" data-url="/food/delete/${item.id}/" data-id="${item.id}">Delete</button>
+            </div>
+          </div>
+        </div>
+        `;
+    });
+    html += "</div>";
+    container.innerHTML = html;
+}
+
+// =================== EVENT LISTENER ===================
+document.addEventListener("click", async (e) => {
+    try {
+        const target = e.target;
+        const headers = { "X-CSRFToken": csrftoken, "X-Requested-With": "XMLHttpRequest" };
+
+        // CATEGORY CLICK
+        if (target.classList.contains("category-btn")) {
+            const url = target.dataset.url;
+            const res = await fetch(url, { headers });
+            const data = await res.json();
+            renderItems(data.items, data.category);
+        }
+
+        // ADD ITEM (click card)
+        if ((target.classList.contains("food-card") || target.closest(".food-card")) 
+            && !target.classList.contains("update-food-btn") 
+            && !target.classList.contains("delete-food-btn")) {
+            e.preventDefault();
+            const card = target.classList.contains("food-card") ? target : target.closest(".food-card");
+            const url = card.dataset.url;
+            const res = await fetch(url, { method: "POST", headers });
+            const data = await res.json();
+            renderBill(data);
+        }
+
+        // ADD ITEM via + button inside bill table
+        if (target.classList.contains("add-item-btn")) {
+            e.preventDefault();
+            const url = target.dataset.url;
+            const res = await fetch(url, { method: "POST", headers });
+            const data = await res.json();
+            renderBill(data);
+        }
+
+        // DECREASE ITEM
+        if (target.classList.contains("decrease-item-btn")) {
+            e.preventDefault();
+            const url = target.dataset.url;
+            const res = await fetch(url, { method:"POST", headers });
+            const data = await res.json();
+            renderBill(data);
+        }
+
+        // RESET BILL
+        if (target.id === "reset-btn") {
+            e.preventDefault();
+            document.getElementById("customer-name").value = "";
+            document.getElementById("customer-mobile").value = "";
+            const today = new Date();
+            const yyyy = today.getFullYear();
+            const mm = String(today.getMonth()+1).padStart(2,"0");
+            const dd = String(today.getDate()).padStart(2,"0");
+            const randomNum = String(Math.floor(Math.random()*1000)).padStart(3,"0");
+            document.getElementById("bill-number").value = `BIL${yyyy}${mm}${dd}${randomNum}`;
+            document.getElementById("bill-date").value = `${yyyy}-${mm}-${dd}`;
+            const url = target.dataset.url;
+            const res = await fetch(url, { method:"POST", headers });
+            const data = await res.json();
+            renderBill(data);
+        }
+
+        // UPDATE CATEGORY
+        if (target.classList.contains("update-category-btn")) {
+            const newName = prompt("Enter new category name:");
+            if (!newName) return;
+            const res = await fetch(target.dataset.url, { method:"POST", headers, body: new URLSearchParams({name: newName}) });
+            const data = await res.json();
+            if(data.success) { 
+                target.closest("h5").querySelector(".category-btn").innerText = data.name; 
+            } else { 
+                alert(JSON.stringify(data.error)); 
+            }
+        }
+
+        // DELETE CATEGORY
+        if (target.classList.contains("delete-category-btn")) {
+            if(!confirm("Delete this category?")) return;
+            const res = await fetch(target.dataset.url, { method:"POST", headers });
+            const data = await res.json();
+            if(data.success) { 
+                target.closest(".category-block").remove(); 
+            }
+        }
+
+        // UPDATE FOOD
+        if (target.classList.contains("update-food-btn")) {
+            const newName = prompt("Enter new food name:");
+            const newPrice = prompt("Enter new price:");
+            if(!newName || !newPrice) return;
+            const res = await fetch(target.dataset.url, { method:"POST", headers, body: new URLSearchParams({name:newName, price:newPrice}) });
+            const data = await res.json();
+            if(data.success) { 
+                alert("Food updated successfully!"); 
+                renderBill(data.bill_data);
+                target.closest(".food-card").querySelector(".food-name").innerText = newName;
+                target.closest(".food-card").querySelector(".food-price").innerText = "₹"+newPrice;
+            } else { 
+                alert(JSON.stringify(data.error)); 
+            }
+        }
+
+        // DELETE FOOD
+        if (target.classList.contains("delete-food-btn")) {
+            if(!confirm("Delete this food item?")) return;
+            const res = await fetch(target.dataset.url, { method:"POST", headers });
+            const data = await res.json();
+            if(data.success) { 
+                target.closest(".col-md-6").remove(); 
+                renderBill(data.bill_data); 
+            }
+        }
+
+    } catch(err) { 
+        console.error(err); 
+        alert(err.message); 
+    }
+});
+
+// AUTO BILL NUMBER & DATE
+document.addEventListener("DOMContentLoaded", () => {
+    const billNumberInput = document.getElementById("bill-number");
+    const billDateInput = document.getElementById("bill-date");
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth()+1).padStart(2,"0");
+    const dd = String(today.getDate()).padStart(2,"0");
+    const randomNum = String(Math.floor(Math.random()*1000)).padStart(3,"0");
+    billNumberInput.value = `BIL${yyyy}${mm}${dd}${randomNum}`;
+    billDateInput.value = `${yyyy}-${mm}-${dd}`;
+});
+</script>
+</body>
+</html>
